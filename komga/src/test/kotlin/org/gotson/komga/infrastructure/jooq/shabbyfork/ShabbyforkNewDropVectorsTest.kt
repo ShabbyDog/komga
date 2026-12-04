@@ -59,7 +59,7 @@ class ShabbyforkNewDropVectorsTest(
   private val mapper = ObjectMapper()
 
   /** The version this suite was written against; the app's suite pins its own copy of this. */
-  private val expectedVersion = "1.0.0"
+  private val expectedVersion = "2.0.0"
 
   @BeforeAll
   fun setup() {

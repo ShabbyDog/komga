@@ -1,15 +1,19 @@
 {
-  "version": "1.0.0",
-  "about": "Shared scenario vectors for the 'New books on deck' split. Canonical semantics live in dashboard-rows-spec.md. Both repos (komga-reader app derivation + komga/ShabbyFork DAO) must assert these. Bump 'version' on ANY change; each suite asserts the version it was written against, so a one-sided edit fails the other repo's build.",
+  "version": "2.0.0",
+  "about": "Shared scenario vectors for the dashboard row decisions. Canonical semantics live in dashboard-rows-spec.md. Both repos (komga-reader app derivation + komga/ShabbyFork DAO) must assert these. Two decisions are vectored here: 'newDrop' (the New-books-on-deck split, in 'vectors') and 'onDeckBook' (On-Deck membership + book selection under page-1-as-unread, in 'onDeckVectors'). Bump 'version' on ANY change; each suite asserts the version it was written against, so a one-sided edit fails the other repo's build.",
   "decisionUnderTest": "newDrop",
-  "decisionDefinition": "latest = max(readDate for completed books); oldest = min(createdDate for NOT-completed books); newDrop = latest != null && oldest != null && oldest > latest  (strict, conservative on null). 'Not completed' = unread OR in-progress.",
+  "decisionDefinition": "latest = max(readDate for completed books); oldest = min(createdDate for NOT-completed books); newDrop = latest != null && oldest != null && oldest > latest  (strict, conservative on null). 'Not completed' = unread OR in-progress (page 1 counts as not-completed, same as unread).",
+  "onDeckDecision": "inProgress(b) = b.completed==false && b.page!=null && b.page>1  (a record on page 1 is treated as UNREAD, not in-progress). onDeckBookId(books): null if any inProgress(b); else null if no completed book; else argmin by (numberSort, id) over the NOT-completed books (unread OR page==1); null if none. This is Komga's 'first unread of a caught-up series' with page-1 reclassified as unread.",
   "fields": {
     "books[].completed": "true = finished (counts toward 'latest'); false/absent = not completed (counts toward 'oldest')",
     "books[].readDate": "completion time; only meaningful when completed = true",
     "books[].createdDate": "server add time",
+    "books[].page": "onDeckVectors only: read-progress last-read page (1-indexed). null/absent = no progress (unread); 1 = opened on page 1 (treated as unread); >1 = in progress.",
+    "books[].numberSort": "onDeckVectors only: the in-series ordering key; onDeckBook picks the first pending book by (numberSort, id)",
     "onDeckCandidate": "whether Komga would place this series on deck at all; the app/fork split only ever sees candidates",
-    "expectedNewDrop": "canonical answer (not-completed definition). Both implementations must return this for onDeckCandidate=true vectors",
-    "equivalenceSensitive": "true where the app's current UNREAD-only approximation would differ from the canonical not-completed answer (see spec §Row 1 known approximation)"
+    "expectedNewDrop": "vectors only: canonical answer (not-completed definition). Both implementations must return this for onDeckCandidate=true vectors",
+    "expectedOnDeckBookId": "onDeckVectors only: the id of the series' On-Deck book under page-1-as-unread, or null if the series contributes no On-Deck book",
+    "equivalenceSensitive": "true where the app's current UNREAD-only approximation would differ from the canonical not-completed answer (see spec)"
   },
   "vectors": [
     {
@@ -114,6 +118,74 @@
       "onDeckCandidate": false,
       "expectedNewDrop": false,
       "equivalenceSensitive": false
+    }
+  ],
+  "onDeckVectors": [
+    {
+      "name": "read_then_opened_next_on_page_1",
+      "description": "Read #1, opened #2 and closed on page 1. #2 is treated as unread, so it is the series' On-Deck book.",
+      "books": [
+        { "id": "o1", "completed": true, "numberSort": 1 },
+        { "id": "o2", "completed": false, "page": 1, "numberSort": 2 }
+      ],
+      "expectedOnDeckBookId": "o2"
+    },
+    {
+      "name": "backlog_before_page_1_is_next",
+      "description": "Read #1-2, left #3 unread, opened #4 on page 1. Page-1 is just unread, not force-shown; the first pending by number is the backlog #3.",
+      "books": [
+        { "id": "b1", "completed": true, "numberSort": 1 },
+        { "id": "b2", "completed": true, "numberSort": 2 },
+        { "id": "b3", "completed": false, "numberSort": 3 },
+        { "id": "b4", "completed": false, "page": 1, "numberSort": 4 }
+      ],
+      "expectedOnDeckBookId": "b3"
+    },
+    {
+      "name": "page_1_only_no_completion_nowhere",
+      "description": "Opened #1 on page 1, nothing completed in the series. Treated as unread with no prior read -> not On Deck (shows nowhere).",
+      "books": [
+        { "id": "s1", "completed": false, "page": 1, "numberSort": 1 },
+        { "id": "s2", "completed": false, "numberSort": 2 }
+      ],
+      "expectedOnDeckBookId": null
+    },
+    {
+      "name": "genuine_in_progress_is_keep_reading",
+      "description": "Read #1, #2 in progress on page 5. A page>1 book is in-progress -> the series is Keep reading, not On Deck.",
+      "books": [
+        { "id": "k1", "completed": true, "numberSort": 1 },
+        { "id": "k2", "completed": false, "page": 5, "numberSort": 2 }
+      ],
+      "expectedOnDeckBookId": null
+    },
+    {
+      "name": "fully_read_nowhere",
+      "description": "Every book completed. No pending book -> no On-Deck book.",
+      "books": [
+        { "id": "f1", "completed": true, "numberSort": 1 },
+        { "id": "f2", "completed": true, "numberSort": 2 }
+      ],
+      "expectedOnDeckBookId": null
+    },
+    {
+      "name": "native_on_deck_unchanged",
+      "description": "Read #1, #2 unread (no progress). The ordinary On-Deck case is unaffected by the page-1 rule.",
+      "books": [
+        { "id": "d1", "completed": true, "numberSort": 1 },
+        { "id": "d2", "completed": false, "numberSort": 2 }
+      ],
+      "expectedOnDeckBookId": "d2"
+    },
+    {
+      "name": "page_1_plus_in_progress_still_keep_reading",
+      "description": "Read #1, opened #2 on page 1, and #3 is in progress on page 7. The genuine in-progress #3 keeps the whole series in Keep reading.",
+      "books": [
+        { "id": "m1", "completed": true, "numberSort": 1 },
+        { "id": "m2", "completed": false, "page": 1, "numberSort": 2 },
+        { "id": "m3", "completed": false, "page": 7, "numberSort": 3 }
+      ],
+      "expectedOnDeckBookId": null
     }
   ]
 }

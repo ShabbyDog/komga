@@ -31,4 +31,16 @@ interface ShabbyforkDashboardRepository {
    * recently read first.
    */
   fun findReadListIdsInProgress(userId: String): List<String>
+
+  /**
+   * On-Deck books for the series Komga's native On Deck query drops **only** because a book sits on
+   * **page 1** (which Komga counts as in progress). Treating page 1 as unread (see
+   * dashboard-rows-spec.md), for each series that has at least one page-1 book, no book in progress
+   * past page 1, and at least one completed book, this returns the first not-completed book's id by
+   * (number sort, id) — one per such series. The caller merges these with Komga's `findAllOnDeck`.
+   */
+  fun findPage1RescueOnDeck(
+    userId: String,
+    libraryIds: Collection<String>?,
+  ): List<String>
 }

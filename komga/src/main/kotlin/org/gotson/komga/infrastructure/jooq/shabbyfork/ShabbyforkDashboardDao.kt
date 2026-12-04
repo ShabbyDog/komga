@@ -103,6 +103,53 @@ class ShabbyforkDashboardDao(
     }
   }
 
+  override fun findPage1RescueOnDeck(
+    userId: String,
+    libraryIds: Collection<String>?,
+  ): List<String> {
+    val d = Tables.BOOK_METADATA
+    // 1. Series Komga drops from On Deck only because of a page-1 book: >=1 book on page 1,
+    //    0 books in progress past page 1, and >=1 completed book. (Page 1 is unread here.)
+    val page1 = DSL.sum(DSL.`when`(rp.COMPLETED.isFalse.and(rp.PAGE.eq(1)), 1).otherwise(0))
+    val inProgressPast1 = DSL.sum(DSL.`when`(rp.COMPLETED.isFalse.and(rp.PAGE.gt(1)), 1).otherwise(0))
+    val completed = DSL.sum(DSL.`when`(rp.COMPLETED.isTrue, 1).otherwise(0))
+    val rescueSeries =
+      dslRO
+        .select(b.SERIES_ID, page1, inProgressPast1, completed)
+        .from(b)
+        .leftJoin(rp)
+        .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
+        .where(b.DELETED_DATE.isNull)
+        .apply { libraryIds?.let { and(b.LIBRARY_ID.`in`(it)) } }
+        .groupBy(b.SERIES_ID)
+        .fetch()
+        .filter {
+          (it.value2() ?: BigDecimal.ZERO).signum() > 0 &&
+            (it.value3() ?: BigDecimal.ZERO).signum() == 0 &&
+            (it.value4() ?: BigDecimal.ZERO).signum() > 0
+        }.map { it.value1() }
+    if (rescueSeries.isEmpty()) return emptyList()
+
+    // 2. The first not-completed book (unread OR page 1) of each rescue series, by (number_sort, id).
+    return rescueSeries.chunked(CHUNK).flatMap { chunk ->
+      dslRO
+        .select(b.SERIES_ID, b.ID)
+        .from(b)
+        .join(d)
+        .on(d.BOOK_ID.eq(b.ID))
+        .leftJoin(rp)
+        .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
+        .where(b.SERIES_ID.`in`(chunk))
+        .and(b.DELETED_DATE.isNull)
+        .and(rp.COMPLETED.isNull.or(rp.COMPLETED.isFalse))
+        .orderBy(b.SERIES_ID, d.NUMBER_SORT, b.ID)
+        .fetch()
+        .groupBy({ it.value1() }, { it.value2() })
+        .values
+        .mapNotNull { it.firstOrNull() }
+    }
+  }
+
   override fun findReadListIdsInProgress(userId: String): List<String> {
     val startedThroughList =
       DSL.exists(
