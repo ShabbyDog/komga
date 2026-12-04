@@ -167,6 +167,20 @@ class ShabbyforkDashboardControllerTest(
         jsonPath("$.content[*].name") { value(contains("b1")) }
       }
     }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a book left on page 1 when listing keep reading then it is not shown (page 1 is unread)`() {
+      val (_, a) = makeSeriesWithBooks("a")
+      read(a[0], completed = false) // a1 genuinely in progress (page 3) -> shown
+      readProgressRepository.save(ReadProgress(a[1].id, user.id, 1, false, readDate = readYesterday)) // a2 on page 1 -> hidden
+
+      mockMvc.get("/api/v1/fork/books/keep-reading").andExpect {
+        status { isOk() }
+        jsonPath("$.content[*].name") { value(contains("a1")) }
+        jsonPath("$.totalElements") { value(1) }
+      }
+    }
   }
 
   @Nested
@@ -219,6 +233,38 @@ class ShabbyforkDashboardControllerTest(
       }
       mockMvc.get("/api/v1/fork/books/new-on-deck").andExpect {
         jsonPath("$.content") { value(empty<Any>()) }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a series whose next book was left on page 1 when listing on deck then that book is rescued (page 1 is unread)`() {
+      val (_, a) = makeSeriesWithBooks("a")
+      read(a[0]) // a1 completed
+      readProgressRepository.save(ReadProgress(a[1].id, user.id, 1, false, readDate = readYesterday)) // a2 on page 1
+
+      // Komga drops series a from on-deck (a2 counts as in progress); the page-1 rescue surfaces a2.
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        status { isOk() }
+        jsonPath("$.content[*].name") { value(contains("a2")) }
+      }
+      mockMvc.get("/api/v1/fork/books/keep-reading").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given the next book in progress past page 1 when listing on deck then the series is left out`() {
+      val (_, a) = makeSeriesWithBooks("a")
+      read(a[0]) // a1 completed
+      read(a[1], completed = false) // a2 genuinely in progress (page 3)
+
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
+      }
+      mockMvc.get("/api/v1/fork/books/keep-reading").andExpect {
+        jsonPath("$.content[*].name") { value(contains("a2")) }
       }
     }
 

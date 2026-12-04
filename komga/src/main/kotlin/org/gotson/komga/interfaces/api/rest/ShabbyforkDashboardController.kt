@@ -86,8 +86,10 @@ class ShabbyforkDashboardController(
         .content
     val readInList = dashboardRepository.findBookIdsReadInReadList(principal.user.id, inProgress.map { it.id })
     val dismissedSeries = dismissalRepository.findActiveSeriesDismissals(principal.user.id)
+    // A book left on page 1 counts as unread (dashboard-rows-spec.md), so it belongs in On Deck, not
+    // here — Komga reports it as in-progress, so drop it after the fetch.
     return inProgress
-      .filterNot { it.id in readInList || it.seriesId in dismissedSeries }
+      .filterNot { it.id in readInList || it.seriesId in dismissedSeries || it.readProgress?.page == 1 }
       .toPage(page)
       .map { it.restrictUrl(!principal.user.isAdmin) }
   }
@@ -225,10 +227,18 @@ class ShabbyforkDashboardController(
     libraryIds: List<String>?,
   ): OnDeck {
     val user = principal.user
-    val candidates =
+    val authorizedLibraryIds = user.getAuthorizedLibraryIds(libraryIds)
+    val native =
       bookDtoRepository
-        .findAllOnDeck(user.id, user.getAuthorizedLibraryIds(libraryIds), Pageable.unpaged(), user.restrictions)
+        .findAllOnDeck(user.id, authorizedLibraryIds, Pageable.unpaged(), user.restrictions)
         .content
+    // Komga's On Deck excludes a series as soon as one of its books has read progress, so a book
+    // left on page 1 (unread, per dashboard-rows-spec.md) hides its whole series. Add those back.
+    val rescue =
+      dashboardRepository
+        .findPage1RescueOnDeck(user.id, authorizedLibraryIds)
+        .mapNotNull { bookDtoRepository.findByIdOrNull(it, user.id) }
+    val candidates = (native + rescue).distinctBy { it.seriesId }
     val seriesIds = candidates.map { it.seriesId }.distinct()
     val readInList = dashboardRepository.findSeriesLastCompletedInReadList(user.id, seriesIds)
     val newBooks = dashboardRepository.findSeriesCaughtUpBeforeNewBooks(user.id, seriesIds)
