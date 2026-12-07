@@ -832,15 +832,27 @@ $commits"
 # when it can and otherwise builds whatever is checked out -- it never discards local commits and
 # never rewrites a diverged branch on its own.
 sync_develop() {
-  git rev-parse --verify --quiet "$DEVELOP" >/dev/null || die "no '$DEVELOP' branch to build"
-  git checkout --quiet "$DEVELOP" || die "cannot check out $DEVELOP"
-  git remote get-url origin >/dev/null 2>&1 || { log "No 'origin' remote; building the local $DEVELOP as-is."; return 0; }
-
-  log "Fetching origin/$DEVELOP ..."
-  if ! git fetch --quiet origin "+refs/heads/$DEVELOP:refs/remotes/origin/$DEVELOP" 2>/dev/null; then
-    log "origin has no '$DEVELOP' (or the fetch failed); building the local $DEVELOP as-is."
-    return 0
+  local has_origin=0
+  if git remote get-url origin >/dev/null 2>&1; then
+    has_origin=1
+    log "Fetching origin/$DEVELOP ..."
+    git fetch --quiet origin "+refs/heads/$DEVELOP:refs/remotes/origin/$DEVELOP" 2>/dev/null ||
+      log "could not fetch origin/$DEVELOP (using whatever is here)."
   fi
+
+  # First run on a checkout that has never built develop: create the local branch from origin.
+  if ! git rev-parse --verify --quiet "$DEVELOP" >/dev/null; then
+    if [ "$has_origin" = 1 ] && git rev-parse --verify --quiet "origin/$DEVELOP" >/dev/null; then
+      git checkout --quiet -b "$DEVELOP" "origin/$DEVELOP" || die "cannot create $DEVELOP from origin"
+      log "Created local $DEVELOP tracking origin ($(git log -1 --format='%h %s' "$DEVELOP"))."
+      return 0
+    fi
+    die "no '$DEVELOP' branch here or on origin to build"
+  fi
+
+  git checkout --quiet "$DEVELOP" || die "cannot check out $DEVELOP"
+  [ "$has_origin" = 1 ] || { log "No 'origin' remote; building the local $DEVELOP as-is."; return 0; }
+  git rev-parse --verify --quiet "origin/$DEVELOP" >/dev/null || { log "origin has no '$DEVELOP'; building the local $DEVELOP as-is."; return 0; }
 
   local head new
   head=$(git rev-parse "$DEVELOP")
