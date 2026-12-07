@@ -270,6 +270,25 @@ class ShabbyforkDashboardControllerTest(
 
     @Test
     @WithMockCustomUser(id = "1")
+    fun `given a page-1 series read more recently than a backlog series when listing on deck then it sorts first`() {
+      // series b: caught up long ago, b2 sits on deck (unread). series a: #2 opened on page 1 just now.
+      // On deck is ordered by each series' most recent read (Komga's own sort key), so the page-1
+      // series — read most recently — must come before the older backlog, not get appended after it.
+      val (_, b) = makeSeriesWithBooks("b")
+      readProgressRepository.save(ReadProgress(b[0].id, user.id, 10, true, readDate = LocalDateTime.now(ZoneOffset.UTC).minusDays(5)))
+      val (_, a) = makeSeriesWithBooks("a")
+      readProgressRepository.save(ReadProgress(a[0].id, user.id, 10, true, readDate = LocalDateTime.now(ZoneOffset.UTC).minusDays(5)))
+      readProgressRepository.save(ReadProgress(a[1].id, user.id, 1, false, readDate = LocalDateTime.now(ZoneOffset.UTC))) // a2 on page 1, just now
+
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        status { isOk() }
+        jsonPath("$.content[0].name") { value("a2") }
+        jsonPath("$.content[1].name") { value("b2") }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
     fun `given more books on deck than a page when paging then pages are exact`() {
       ('a'..'e').forEach { name -> read(makeSeriesWithBooks("$name").second[0]) }
 

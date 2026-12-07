@@ -38,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
+import java.time.LocalDateTime
 
 private const val TAG = "ShabbyFork"
 
@@ -238,8 +239,13 @@ class ShabbyforkDashboardController(
       dashboardRepository
         .findPage1RescueOnDeck(user.id, authorizedLibraryIds)
         .mapNotNull { bookDtoRepository.findByIdOrNull(it, user.id) }
-    val candidates = (native + rescue).distinctBy { it.seriesId }
-    val seriesIds = candidates.map { it.seriesId }.distinct()
+    // native is already in Komga's order (series most-recent-read-date desc); rescue is appended, so
+    // re-order the whole union by that same key, descending, to keep a page-1 book's (recently read)
+    // series from always landing after the natively-unread ones. Stable, so native ties keep order.
+    val deduped = (native + rescue).distinctBy { it.seriesId }
+    val seriesIds = deduped.map { it.seriesId }.distinct()
+    val recency = dashboardRepository.findSeriesMostRecentReadDates(user.id, seriesIds)
+    val candidates = deduped.sortedByDescending { recency[it.seriesId] ?: LocalDateTime.MIN }
     val readInList = dashboardRepository.findSeriesLastCompletedInReadList(user.id, seriesIds)
     val newBooks = dashboardRepository.findSeriesCaughtUpBeforeNewBooks(user.id, seriesIds)
     val dismissedSeries = dismissalRepository.findActiveSeriesDismissals(user.id)

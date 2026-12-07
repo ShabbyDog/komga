@@ -43,4 +43,15 @@ interface ShabbyforkDashboardRepository {
     userId: String,
     libraryIds: Collection<String>?,
   ): List<String>
+
+  /**
+   * Of [seriesIds], each one's most recent read instant for this user (the max read date over its
+   * books' read progress) — Komga's own On-Deck sort key. The caller orders the On-Deck union
+   * (native + page-1 rescue) by this, descending, so the series read most recently (a book opened
+   * on page 1 included) sorts first. Series with no read progress are absent from the map.
+   */
+  fun findSeriesMostRecentReadDates(
+    userId: String,
+    seriesIds: Collection<String>,
+  ): Map<String, java.time.LocalDateTime>
 }
