@@ -154,18 +154,20 @@ class ShabbyforkDashboardDao(
     userId: String,
     seriesIds: Collection<String>,
   ): Map<String, LocalDateTime> =
-    seriesIds.chunked(CHUNK).flatMap { chunk ->
-      dslRO
-        .select(b.SERIES_ID, DSL.max(rp.READ_DATE))
-        .from(b)
-        .join(rp)
-        .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
-        .where(b.SERIES_ID.`in`(chunk))
-        .and(b.DELETED_DATE.isNull)
-        .groupBy(b.SERIES_ID)
-        .fetch()
-        .mapNotNull { r -> r.value2()?.let { r.value1() to it } }
-    }.toMap()
+    seriesIds
+      .chunked(CHUNK)
+      .flatMap { chunk ->
+        dslRO
+          .select(b.SERIES_ID, DSL.max(rp.READ_DATE))
+          .from(b)
+          .join(rp)
+          .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
+          .where(b.SERIES_ID.`in`(chunk))
+          .and(b.DELETED_DATE.isNull)
+          .groupBy(b.SERIES_ID)
+          .fetch()
+          .mapNotNull { r -> r.value2()?.let { r.value1() to it } }
+      }.toMap()
 
   override fun findReadListIdsInProgress(userId: String): List<String> {
     val startedThroughList =
