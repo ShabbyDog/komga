@@ -15,8 +15,20 @@ requests, so our changes live here permanently.
 **Every jar we build must be "the last upstream *release* + our changes" — never a
 release plus unreleased upstream commits.** That is the whole shape of this workflow.
 
-- **`ShabbyFork` is the build branch.** Its history is always linear: an upstream
-  **release tag** (normally the newest), then our commits on top. Nothing else. It is what you build from.
+- **`develop` is where our changes land.** All fork work is committed to `develop` (branched
+  from `ShabbyFork`). You can test it on the live server without releasing:
+  `bash scripts/auto-release.sh --develop` builds `develop`, runs the full test/ktlint gate, and
+  upgrades the local running server to it — making **no** GitHub release, tag or release notes. It
+  is a private "see my unreleased work running" deploy.
+- **`ShabbyFork` is the release/build branch.** Its history is always linear: an upstream
+  **release tag** (normally the newest), then our commits on top. Nothing else. It is what gets
+  tagged, published and rebased onto upstream. **Releasing = merge `develop` → `ShabbyFork`**
+  (fast-forward; keep it linear), then the nightly run or `--release-fork` tags, publishes a GitHub
+  release and deploys, exactly as before. So GitHub releases and release notes are only ever
+  produced when `ShabbyFork` changes, never from a `--develop` build.
+  - Keep `scripts/auto-release.sh` **byte-identical on `develop` and `ShabbyFork`**: the script
+    does `git checkout` mid-run, so a tooling change must reach both branches together (commit on
+    `develop`, fast-forward `ShabbyFork`) or a mid-run checkout could swap the file being executed.
 - **We rebase onto release tags; we do not merge `upstream/master`.** Merging master would
   pull unreleased commits into the jar, which is exactly what we are avoiding. Rebasing
   rewrites history, so pushing uses `git push --force-with-lease origin ShabbyFork`.
@@ -150,11 +162,18 @@ bash scripts/auto-release.sh --preflight  # check the environment, change nothin
 bash scripts/auto-release.sh --check      # is there a newer upstream release?
 bash scripts/auto-release.sh --dry-run     # rebase, build and test, but do not publish or deploy
 bash scripts/auto-release.sh --deploy-only # rehearse stop/backup/start/health on the installed jar
+bash scripts/auto-release.sh --develop     # build develop, test it, upgrade THIS server only (no release)
 bash scripts/auto-release.sh --release-fork # release our own new commits on the current upstream release
 bash scripts/auto-release.sh               # the real thing
 ```
 
-Every mode that builds first **syncs the checkout with `origin/ShabbyFork`**, since commits are
+`--develop` is the private test path: it checks out `develop`, fast-forwards it to
+`origin/develop` when it can (never discarding local commits, never rewriting a diverged branch),
+builds and tests it, and runs the same stop/backup/deploy/rollback as a release — but tags
+nothing, pushes nothing and publishes no GitHub release or notes. Use it to see unreleased work
+running on the box; cut the actual release by merging `develop` → `ShabbyFork`.
+
+Every *release* mode that builds first **syncs the checkout with `origin/ShabbyFork`**, since commits are
 pushed there from the Windows checkout and nothing else brings them to the server. Whether origin
 moved is judged against what the checkout last knew of it, so work that exists only on the
 server (a rebase resolved by hand there, a run whose push failed) is kept. Origin moved and the

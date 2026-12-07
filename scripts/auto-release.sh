@@ -5,8 +5,15 @@
 #   bash scripts/auto-release.sh --check      # is there a newer upstream release? change nothing
 #   bash scripts/auto-release.sh --dry-run     # rebase, build and test, but do not tag, push or deploy
 #   bash scripts/auto-release.sh --deploy-only # rehearse stop/backup/start/health on the installed jar
+#   bash scripts/auto-release.sh --develop     # build the develop branch, test it and upgrade THIS server only
 #   bash scripts/auto-release.sh --release-fork # release our own new commits on the current upstream release
 #   bash scripts/auto-release.sh               # the real thing
+#
+# Branch model: fork changes land on `develop`; `--develop` builds that branch and upgrades the
+# local running server, making NO GitHub release, tag or release notes -- it is a private test
+# deploy. Releasing is still only the ShabbyFork branch (WORK, below): merge develop -> ShabbyFork,
+# then the nightly run (or --release-fork) tags, publishes and deploys exactly as before. So release
+# notes and GitHub releases are only ever produced when the ShabbyFork release branch changes.
 #
 # Exit codes: 0 = nothing to do, or released and deployed
 #             1 = stopped safely before touching anything that matters
@@ -34,6 +41,9 @@ if [ "$(locale charmap 2>/dev/null)" != "UTF-8" ]; then
 fi
 
 WORK=ShabbyFork
+# Where fork changes land and are tested before release. --develop builds and deploys this branch
+# to the local server only; it is merged into WORK to cut an actual release.
+DEVELOP=develop
 CONF="${KOMGA_AUTO_CONF:-$HOME/.config/komga-auto.conf}"
 LOCK=/tmp/komga-auto-release.lock
 
@@ -811,6 +821,67 @@ $commits"
   esac
 }
 
+# ---------------------------------------------------------------- develop test deploy
+
+# Build the develop branch, run the full test/ktlint gate, and upgrade only this server to it.
+# Deliberately touches NO GitHub release machinery: no tag, no push, no `gh release`, no release
+# notes. It is a private "see my unreleased work running on the box" deploy. Releasing stays the
+# job of the ShabbyFork branch (nightly run / --release-fork) once develop is merged into it.
+#
+# The server is only a consumer of develop, so it fast-forwards the local branch to origin/develop
+# when it can and otherwise builds whatever is checked out -- it never discards local commits and
+# never rewrites a diverged branch on its own.
+sync_develop() {
+  git rev-parse --verify --quiet "$DEVELOP" >/dev/null || die "no '$DEVELOP' branch to build"
+  git checkout --quiet "$DEVELOP" || die "cannot check out $DEVELOP"
+  git remote get-url origin >/dev/null 2>&1 || { log "No 'origin' remote; building the local $DEVELOP as-is."; return 0; }
+
+  log "Fetching origin/$DEVELOP ..."
+  if ! git fetch --quiet origin "+refs/heads/$DEVELOP:refs/remotes/origin/$DEVELOP" 2>/dev/null; then
+    log "origin has no '$DEVELOP' (or the fetch failed); building the local $DEVELOP as-is."
+    return 0
+  fi
+
+  local head new
+  head=$(git rev-parse "$DEVELOP")
+  new=$(git rev-parse "refs/remotes/origin/$DEVELOP")
+  [ "$head" = "$new" ] && return 0
+  if git merge-base --is-ancestor "$new" "$head"; then
+    log "Local $DEVELOP is ahead of origin; building the local commits."
+    return 0
+  fi
+  if ! git merge-base --is-ancestor "$head" "$new"; then
+    die "local $DEVELOP and origin/$DEVELOP have diverged; reconcile them by hand before deploying."
+  fi
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    die "origin/$DEVELOP is ahead but the checkout has uncommitted changes; not fast-forwarding."
+  fi
+  git reset --quiet --hard "$new" || die "could not fast-forward $DEVELOP to origin"
+  log "Fast-forwarded $DEVELOP to origin ($(git log -1 --format='%h %s' "$new"))."
+}
+
+deploy_develop() {
+  local jar rc version
+  sync_develop
+  version=$(grep '^version' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+  log "Building and testing $DEVELOP (upstream base $version) -- no release will be made."
+
+  if ! build_and_test; then
+    log "ERROR: build or tests failed on \`$DEVELOP\`. Nothing was deployed; the server is untouched."
+    return 1
+  fi
+  jar=$(find_built_jar) || { log "ERROR: the build reported success but no jar was found."; return 3; }
+  log "Built $jar"
+
+  deploy "$jar"; rc=$?
+  case "$rc" in
+    0) log "Upgraded this server to $(basename "$jar") from \`$DEVELOP\`. No release was made. Health check passed." ;;
+    2) log "ERROR: the server did not come up healthy on the \`$DEVELOP\` build and was rolled back to the previous jar AND database." ;;
+    *) log "ERROR: the deploy step failed before swapping anything; the server should be untouched. Check: systemctl status $KOMGA_SERVICE" ;;
+  esac
+  return "$rc"
+}
+
 # ---------------------------------------------------------------- main
 
 main() {
@@ -827,8 +898,9 @@ main() {
 
   preflight || die "preflight failed; fix the above first"
 
-  # --deploy-only touches no git state, so only the modes that build sync first.
-  if [ "$mode" != "--deploy-only" ]; then
+  # --deploy-only touches no git state, and --develop syncs its own branch, so only the modes that
+  # build the ShabbyFork release branch sync it with origin first.
+  if [ "$mode" != "--deploy-only" ] && [ "$mode" != "--develop" ]; then
     sync_with_origin || exit 1
   fi
 
@@ -848,6 +920,11 @@ main() {
       2) notify_failure "A deploy rehearsal (\`--deploy-only\`) failed its health check and was rolled back. The jar was unchanged, so this points at the service or the health check rather than at a build."; exit 2 ;;
       *) die "deploy rehearsal failed before it changed anything" ;;
     esac
+  fi
+
+  if [ "$mode" = "--develop" ]; then
+    deploy_develop
+    exit $?
   fi
 
   if [ "$mode" = "--release-fork" ]; then
