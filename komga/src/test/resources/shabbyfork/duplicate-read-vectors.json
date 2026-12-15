@@ -1,0 +1,143 @@
+{
+  "version": "1.0.0",
+  "about": "Shared scenario vectors for 'a new copy of an issue you've read starts out read'. Canonical semantics live in duplicate-read-spec.md. Both repos must assert these: the komga-reader app drives the pure DuplicateRead decision; komga/ShabbyFork drives the real DuplicateReadLifecycle against a built library. Bump 'version' on ANY change; each suite asserts the version it was written against, so a one-sided edit fails the other repo's build.",
+  "decisionUnderTest": "duplicateRead",
+  "decisionDefinition": "Within one series, group books by comicVineIssueId (null = no Comic Vine issue link, never matches). For each issue group with >=1 completed copy, every OTHER copy that is unchecked and has no progress of its own is marked read. The carried reading-list context is the newest-completed copy's known read-list origin, but only when that copy's read is a KNOWN reading-list read AND the marked copy is itself in that list; otherwise the copy is marked read as a plain series read (no context). Every unchecked copy carrying an issue id is recorded as checked afterwards (read or not), so it is never reconsidered.",
+  "scope": "One series, one user. The fork runs this per user; the app runs it for the single signed-in user. A vector is that one user's view.",
+  "fields": {
+    "books[].id": "book id, unique within the vector",
+    "books[].issueId": "Comic Vine issue id, or null for a book with no Comic Vine issue link",
+    "books[].state": "'completed' (finished), 'in_progress' (started, not finished), or 'unread' (no progress). hasProgress = completed OR in_progress.",
+    "books[].readDate": "completion time (ISO-8601); only meaningful when state = completed. Chooses the newest completion as the context source.",
+    "books[].origin": "the reading list this copy was read THROUGH, when known; null = a series read, or (stock, read outside Longbox) an unknown origin treated as a series read. Only meaningful when state = completed.",
+    "books[].checked": "already considered once (so never reconsidered); absent = false",
+    "books[].memberships": "reading lists this book belongs to; absent = none. A context is carried only onto a member.",
+    "expectedMarks": "the books that must be marked read, each with the reading-list context to carry (readListId null = plain series read). Order-independent.",
+    "expectedChecked": "the book ids that must be recorded as checked after the pass (every unchecked copy with a non-null issueId). Order-independent."
+  },
+  "vectors": [
+    {
+      "name": "unread_copy_of_a_read_issue",
+      "description": "#5 read; a second copy of #5 is imported unread -> marked read (series).",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "100", "state": "unread" }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": null } ],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "all_unread_copies_marked",
+      "description": "Two further copies of a read issue are both marked read.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "100", "state": "unread" },
+        { "id": "c", "issueId": "100", "state": "unread" }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": null }, { "bookId": "c", "readListId": null } ],
+      "expectedChecked": [ "a", "b", "c" ]
+    },
+    {
+      "name": "in_progress_copy_untouched",
+      "description": "A copy the user has started is never touched.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "100", "state": "in_progress" }
+      ],
+      "expectedMarks": [],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "checked_copy_sticks_unread",
+      "description": "A copy already considered once is never re-marked, so a deliberate unread sticks.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "100", "state": "unread", "checked": true }
+      ],
+      "expectedMarks": [],
+      "expectedChecked": [ "a" ]
+    },
+    {
+      "name": "no_completed_copy",
+      "description": "No copy is read yet, so nothing is marked.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "unread" },
+        { "id": "b", "issueId": "100", "state": "unread" }
+      ],
+      "expectedMarks": [],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "different_issues_do_not_match",
+      "description": "Different issues never cross-match even in the same series.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "200", "state": "unread" }
+      ],
+      "expectedMarks": [],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "no_comic_vine_link_never_matches",
+      "description": "Books without a Comic Vine issue link never match and are never recorded as checked.",
+      "books": [
+        { "id": "a", "issueId": null, "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": null, "state": "unread" }
+      ],
+      "expectedMarks": [],
+      "expectedChecked": []
+    },
+    {
+      "name": "context_carried_to_list_member",
+      "description": "Source read through list rl1; the new copy is in rl1 -> carry rl1.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z", "origin": "rl1", "memberships": [ "rl1" ] },
+        { "id": "b", "issueId": "100", "state": "unread", "memberships": [ "rl1" ] }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": "rl1" } ],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "context_not_carried_to_non_member",
+      "description": "Source read through list rl1; the new copy is NOT in rl1 -> plain series read.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z", "origin": "rl1", "memberships": [ "rl1" ] },
+        { "id": "b", "issueId": "100", "state": "unread" }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": null } ],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "unknown_origin_is_a_series_read",
+      "description": "Source completed with no known origin (a series read, or read outside Longbox) -> no context even if the new copy is in a list.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z", "origin": null },
+        { "id": "b", "issueId": "100", "state": "unread", "memberships": [ "rl1" ] }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": null } ],
+      "expectedChecked": [ "a", "b" ]
+    },
+    {
+      "name": "newest_completion_is_the_context_source",
+      "description": "Two completed copies in different lists; the newest completion's context wins.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z", "origin": "old", "memberships": [ "old", "new" ] },
+        { "id": "b", "issueId": "100", "state": "completed", "readDate": "2026-02-01T00:00:00Z", "origin": "new", "memberships": [ "old", "new" ] },
+        { "id": "c", "issueId": "100", "state": "unread", "memberships": [ "old", "new" ] }
+      ],
+      "expectedMarks": [ { "bookId": "c", "readListId": "new" } ],
+      "expectedChecked": [ "a", "b", "c" ]
+    },
+    {
+      "name": "mixed_checked_and_fresh_copies",
+      "description": "One copy is already checked and left unread; a fresh unread copy is still marked.",
+      "books": [
+        { "id": "a", "issueId": "100", "state": "completed", "readDate": "2026-01-01T00:00:00Z" },
+        { "id": "b", "issueId": "100", "state": "unread" },
+        { "id": "c", "issueId": "100", "state": "unread", "checked": true }
+      ],
+      "expectedMarks": [ { "bookId": "b", "readListId": null } ],
+      "expectedChecked": [ "a", "b" ]
+    }
+  ]
+}
