@@ -29,6 +29,27 @@ on Keep Reading / On Deck / New Books On Deck / Reading Lists In Progress, and a
 dialog (the eye-off button) to see and restore what you've hidden. Dismissals are listed through
 `GET api/v1/fork/dashboard/dismissals`.
 
+### Add a series or reading list to the Longbox activity rows
+
+*Added in 1.30.3-ShabbyFork-build2.*
+
+The inverse of hiding: a user can **add** a series to On Deck, or a reading list to In-progress
+reading lists, without opening a book — and, if it is already there, move it to the first slot.
+The pin is stored server-side (`api/v1/fork/dashboard/pin`, with `unpin` to remove it), so it
+applies to every Longbox client the user signs in with, and the item is injected and ordered
+before paging so pages stay exact.
+
+Like a dismissal, a pin is stamped with the moment it was made and keeps forcing the item in only
+until a book in the series or list is **read again after that moment** — then it reverts to its
+native standing and behaves like any other row (a later read bumps it down). A pin and a dismissal
+of the same item are mutually exclusive: adding clears any hide of it, and hiding clears any pin.
+Pinning only surfaces an item that has unread content (a fully-read series has no On-Deck book to
+force in). The capability is advertised as `dashboard-pin`; on stock Komga, Longbox keeps the same
+behaviour client-side.
+
+The fork's **web UI** has it too: an "Add to dashboard" entry in the ⋮ menu of a series (when it
+has unread books) and of a reading list.
+
 ## Duplicate books
 
 ### A new copy of an issue you have read starts out read
