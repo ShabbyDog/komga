@@ -169,6 +169,57 @@ class ShabbyforkDashboardDao(
           .mapNotNull { r -> r.value2()?.let { r.value1() to it } }
       }.toMap()
 
+  override fun findPinnedOnDeckBooks(
+    userId: String,
+    libraryIds: Collection<String>?,
+    pinnedSeriesIds: Collection<String>,
+  ): Map<String, String> {
+    if (pinnedSeriesIds.isEmpty()) return emptyMap()
+    val d = Tables.BOOK_METADATA
+    // 1. Of the pinned series, drop those with a book genuinely in progress (page > 1): they are
+    //    Keep reading, not On Deck. (Page 1 counts as unread, so it does not exclude.) Unlike the
+    //    page-1 rescue, there is NO "must have a completed book" requirement — a never-opened pinned
+    //    series is forced in too.
+    val inProgressPast1 = DSL.sum(DSL.`when`(rp.COMPLETED.isFalse.and(rp.PAGE.gt(1)), 1).otherwise(0))
+    val eligible =
+      pinnedSeriesIds.chunked(CHUNK).flatMap { chunk ->
+        dslRO
+          .select(b.SERIES_ID, inProgressPast1)
+          .from(b)
+          .leftJoin(rp)
+          .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
+          .where(b.SERIES_ID.`in`(chunk))
+          .and(b.DELETED_DATE.isNull)
+          .apply { libraryIds?.let { and(b.LIBRARY_ID.`in`(it)) } }
+          .groupBy(b.SERIES_ID)
+          .fetch()
+          .filter { (it.value2() ?: BigDecimal.ZERO).signum() == 0 }
+          .map { it.value1() }
+      }
+    if (eligible.isEmpty()) return emptyMap()
+
+    // 2. The first not-completed book (unread OR page 1) of each eligible series, by (number_sort, id).
+    //    A fully-read series has no such book, so it drops out here.
+    return eligible
+      .chunked(CHUNK)
+      .flatMap { chunk ->
+        dslRO
+          .select(b.SERIES_ID, b.ID)
+          .from(b)
+          .join(d)
+          .on(d.BOOK_ID.eq(b.ID))
+          .leftJoin(rp)
+          .on(rp.BOOK_ID.eq(b.ID).and(rp.USER_ID.eq(userId)))
+          .where(b.SERIES_ID.`in`(chunk))
+          .and(b.DELETED_DATE.isNull)
+          .and(rp.COMPLETED.isNull.or(rp.COMPLETED.isFalse))
+          .orderBy(b.SERIES_ID, d.NUMBER_SORT, b.ID)
+          .fetch()
+          .groupBy({ it.value1() }, { it.value2() })
+          .mapNotNull { (seriesId, ids) -> ids.firstOrNull()?.let { seriesId to it } }
+      }.toMap()
+  }
+
   override fun findReadListIdsInProgress(userId: String): List<String> {
     val startedThroughList =
       DSL.exists(

@@ -54,4 +54,19 @@ interface ShabbyforkDashboardRepository {
     userId: String,
     seriesIds: Collection<String>,
   ): Map<String, java.time.LocalDateTime>
+
+  /**
+   * For each of [pinnedSeriesIds] (series a user manually added to On Deck — see
+   * dashboard-rows-spec.md "Row pinning"), the On-Deck book to show, mapped series id → book id.
+   * This is Komga's "first not-completed book of a caught-up series" (by number sort, id) with the
+   * "must have a completed book" gate **removed**, so a never-opened pinned series still yields its
+   * first unread book. A series with any book in progress **past page 1** (it is Keep reading, not
+   * On Deck) or with no not-completed book (fully read) is absent. The caller force-adds these to
+   * the On-Deck candidate set.
+   */
+  fun findPinnedOnDeckBooks(
+    userId: String,
+    libraryIds: Collection<String>?,
+    pinnedSeriesIds: Collection<String>,
+  ): Map<String, String>
 }

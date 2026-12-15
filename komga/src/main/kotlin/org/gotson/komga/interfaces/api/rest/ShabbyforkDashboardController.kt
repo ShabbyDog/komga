@@ -11,6 +11,7 @@ import org.gotson.komga.domain.model.SearchCondition
 import org.gotson.komga.domain.model.SearchContext
 import org.gotson.komga.domain.model.SearchOperator
 import org.gotson.komga.domain.persistence.DashboardDismissalRepository
+import org.gotson.komga.domain.persistence.DashboardPinRepository
 import org.gotson.komga.domain.persistence.ReadListRepository
 import org.gotson.komga.domain.persistence.SeriesRepository
 import org.gotson.komga.infrastructure.openapi.PageableWithoutSortAsQueryParam
@@ -58,6 +59,7 @@ class ShabbyforkDashboardController(
   private val seriesRepository: SeriesRepository,
   private val dashboardRepository: ShabbyforkDashboardRepository,
   private val dismissalRepository: DashboardDismissalRepository,
+  private val pinRepository: DashboardPinRepository,
   private val contentRestrictionChecker: ContentRestrictionChecker,
 ) {
   @Operation(
@@ -145,8 +147,14 @@ class ShabbyforkDashboardController(
     @Parameter(hidden = true) page: Pageable,
   ): Page<ReadListDto> {
     val dismissedLists = dismissalRepository.findActiveReadListDismissals(principal.user.id)
-    return dashboardRepository
-      .findReadListIdsInProgress(principal.user.id)
+    // Manually pinned lists are forced in at the front, most recently pinned first; the rest follow
+    // in their most-recently-read order. Pin and dismissal are mutually exclusive, so a pinned list
+    // is never dismissed.
+    val pinned = pinRepository.findActiveReadListPins(principal.user.id)
+    val pinnedOrdered = pinned.entries.sortedByDescending { it.value }.map { it.key }
+    val started = dashboardRepository.findReadListIdsInProgress(principal.user.id)
+    return (pinnedOrdered + started)
+      .distinct()
       .filterNot { it in dismissedLists }
       .mapNotNull { readListRepository.findByIdOrNull(it, SearchContext(principal.user)) }
       .filter { it.bookIds.isNotEmpty() }
@@ -183,6 +191,8 @@ class ShabbyforkDashboardController(
     @AuthenticationPrincipal principal: KomgaPrincipal,
   ) {
     checkTargetVisible(principal, body.kind, body.targetId)
+    // A pin and a dismissal are mutually exclusive: hiding clears any pin of the same item.
+    pinRepository.unpin(principal.user.id, body.kind, body.targetId)
     dismissalRepository.dismiss(principal.user.id, body.kind, body.targetId)
   }
 
@@ -199,6 +209,39 @@ class ShabbyforkDashboardController(
   ) {
     // No existence check: restoring is always safe and lets a client clear a stale dismissal.
     dismissalRepository.restore(principal.user.id, body.kind, body.targetId)
+  }
+
+  @Operation(
+    summary = "Add a dashboard item",
+    description =
+      "Adds a series to On Deck (or a reading list to in-progress reading lists) for this user, at the first slot, " +
+        "without opening a book. The inverse of dismiss. It stays until a book in it is read again, then behaves " +
+        "normally. Clears any dismissal of the same item (they are mutually exclusive).",
+    tags = [TAG],
+  )
+  @PostMapping("dashboard/pin")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  fun pin(
+    @Valid @RequestBody body: ShabbyforkDashboardDismissalDto,
+    @AuthenticationPrincipal principal: KomgaPrincipal,
+  ) {
+    checkTargetVisible(principal, body.kind, body.targetId)
+    dismissalRepository.restore(principal.user.id, body.kind, body.targetId)
+    pinRepository.pin(principal.user.id, body.kind, body.targetId)
+  }
+
+  @Operation(
+    summary = "Remove a dashboard pin",
+    description = "Clears a pin, so the item is no longer force-added. A no-op if it was not pinned.",
+    tags = [TAG],
+  )
+  @PostMapping("dashboard/unpin")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  fun unpin(
+    @Valid @RequestBody body: ShabbyforkDashboardDismissalDto,
+    @AuthenticationPrincipal principal: KomgaPrincipal,
+  ) {
+    pinRepository.unpin(principal.user.id, body.kind, body.targetId)
   }
 
   private fun checkTargetVisible(
@@ -239,20 +282,34 @@ class ShabbyforkDashboardController(
       dashboardRepository
         .findPage1RescueOnDeck(user.id, authorizedLibraryIds)
         .mapNotNull { bookDtoRepository.findByIdOrNull(it, user.id) }
-    // native is already in Komga's order (series most-recent-read-date desc); rescue is appended, so
-    // re-order the whole union by that same key, descending, to keep a page-1 book's (recently read)
-    // series from always landing after the natively-unread ones. Stable, so native ties keep order.
-    val deduped = (native + rescue).distinctBy { it.seriesId }
+    // Manually pinned series (dashboard-rows-spec.md "Row pinning") are forced in — even a series
+    // with nothing read, which Komga would never put On Deck. Their sort key is the pin instant.
+    val pinnedDates = pinRepository.findActiveSeriesPins(user.id)
+    val pinnedBooks =
+      dashboardRepository
+        .findPinnedOnDeckBooks(user.id, authorizedLibraryIds, pinnedDates.keys)
+        .values
+        .mapNotNull { bookDtoRepository.findByIdOrNull(it, user.id) }
+    // native is already in Komga's order (series most-recent-read-date desc); rescue/pinned are
+    // appended, so re-order the whole union by that same key, descending. A pinned series' key is its
+    // pin instant (any real read is older, or the pin would be gone). Stable, so native ties keep order.
+    val deduped = (native + rescue + pinnedBooks).distinctBy { it.seriesId }
     val seriesIds = deduped.map { it.seriesId }.distinct()
-    val recency = dashboardRepository.findSeriesMostRecentReadDates(user.id, seriesIds)
+    val recency = dashboardRepository.findSeriesMostRecentReadDates(user.id, seriesIds).toMutableMap()
+    pinnedDates.forEach { (sid, at) -> recency[sid] = maxOf(recency[sid] ?: LocalDateTime.MIN, at) }
     val candidates = deduped.sortedByDescending { recency[it.seriesId] ?: LocalDateTime.MIN }
     val readInList = dashboardRepository.findSeriesLastCompletedInReadList(user.id, seriesIds)
     val newBooks = dashboardRepository.findSeriesCaughtUpBeforeNewBooks(user.id, seriesIds)
     val dismissedSeries = dismissalRepository.findActiveSeriesDismissals(user.id)
-    val shown = candidates.filterNot { it.seriesId in readInList || it.seriesId in dismissedSeries }
+    // A pinned series is exempt from the read-through-list suppression and always goes to regular
+    // On Deck (never new-on-deck) — the user explicitly asked to see it there.
+    val shown =
+      candidates.filterNot {
+        (it.seriesId in readInList && it.seriesId !in pinnedDates) || it.seriesId in dismissedSeries
+      }
     return OnDeck(
-      regular = shown.filterNot { it.seriesId in newBooks },
-      newBooks = shown.filter { it.seriesId in newBooks },
+      regular = shown.filterNot { it.seriesId in newBooks && it.seriesId !in pinnedDates },
+      newBooks = shown.filter { it.seriesId in newBooks && it.seriesId !in pinnedDates },
     )
   }
 

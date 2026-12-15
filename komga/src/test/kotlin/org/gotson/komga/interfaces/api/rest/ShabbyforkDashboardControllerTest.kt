@@ -85,7 +85,26 @@ class ShabbyforkDashboardControllerTest(
     seriesLifecycle.deleteMany(seriesRepository.findAll())
     dsl.deleteFrom(ShabbyforkTables.READ_CONTEXT).execute()
     dsl.deleteFrom(ShabbyforkTables.DASHBOARD_DISMISSAL).execute()
+    dsl.deleteFrom(ShabbyforkTables.DASHBOARD_PIN).execute()
   }
+
+  private fun pin(
+    kind: String,
+    targetId: String,
+  ) = mockMvc
+    .post("/api/v1/fork/dashboard/pin") {
+      contentType = MediaType.APPLICATION_JSON
+      content = """{"kind":"$kind","targetId":"$targetId"}"""
+    }.andExpect { status { isNoContent() } }
+
+  private fun unpin(
+    kind: String,
+    targetId: String,
+  ) = mockMvc
+    .post("/api/v1/fork/dashboard/unpin") {
+      contentType = MediaType.APPLICATION_JSON
+      content = """{"kind":"$kind","targetId":"$targetId"}"""
+    }.andExpect { status { isNoContent() } }
 
   private fun dismiss(
     kind: String,
@@ -436,6 +455,74 @@ class ShabbyforkDashboardControllerTest(
       restore("READLIST", started.id)
       mockMvc.get("/api/v1/fork/readlists/in-progress").andExpect {
         jsonPath("$.content[*].id") { value(contains(started.id)) }
+      }
+    }
+  }
+
+  @Nested
+  inner class Pinning {
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a never-opened series when pinned then it is forced into on deck at its first book`() {
+      val (sa, a) = makeSeriesWithBooks("a")
+      // Nothing read: Komga would never put this series on deck.
+      pin("SERIES", sa.id)
+
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        jsonPath("$.content[*].name") { value(contains(a[0].name)) }
+      }
+      // Not keep reading (nothing in progress) and not new-on-deck (pins always go to regular).
+      mockMvc.get("/api/v1/fork/books/keep-reading").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
+      }
+      mockMvc.get("/api/v1/fork/books/new-on-deck").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a pinned series read again afterwards then the pin stops forcing it`() {
+      val (sa, a) = makeSeriesWithBooks("a")
+      pin("SERIES", sa.id)
+      // A book read well after the pin makes the series native; with nothing completed it leaves on deck.
+      readProgressRepository.save(ReadProgress(a[0].id, user.id, 5, false, readDate = LocalDateTime.now().plusDays(2)))
+
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a dismissed series when pinned then the dismissal is cleared and it shows`() {
+      val (sa, a) = makeSeriesWithBooks("a")
+      dismiss("SERIES", sa.id)
+      pin("SERIES", sa.id)
+
+      mockMvc.get("/api/v1/fork/books/on-deck").andExpect {
+        jsonPath("$.content[*].name") { value(contains(a[0].name)) }
+      }
+      // The dismissal was cleared (mutually exclusive), so it no longer appears in the hidden list.
+      mockMvc.get("/api/v1/fork/dashboard/dismissals").andExpect {
+        jsonPath("$.length()") { value(0) }
+      }
+    }
+
+    @Test
+    @WithMockCustomUser(id = "1")
+    fun `given a not-started reading list when pinned then it is forced into in progress, and unpin removes it`() {
+      val (_, a) = makeSeriesWithBooks("a")
+      val notStarted = list(a[0], a[1], a[2])
+      pin("READLIST", notStarted.id)
+
+      mockMvc.get("/api/v1/fork/readlists/in-progress").andExpect {
+        jsonPath("$.content[*].id") { value(contains(notStarted.id)) }
+      }
+
+      unpin("READLIST", notStarted.id)
+      mockMvc.get("/api/v1/fork/readlists/in-progress").andExpect {
+        jsonPath("$.content") { value(empty<Any>()) }
       }
     }
   }

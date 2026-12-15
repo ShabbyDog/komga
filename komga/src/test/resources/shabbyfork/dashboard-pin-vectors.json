@@ -1,0 +1,166 @@
+{
+  "version": "1.0.0",
+  "about": "Shared scenario vectors for manual dashboard-row PINNING (the inverse of dismissal): adding a series to On Deck, or a reading list to In-progress reading lists, from its detail view without opening a book. Canonical semantics live in dashboard-rows-spec.md section 'Row pinning'. Both repos (komga-reader app Pin/OnDeck + komga/ShabbyFork ShabbyforkDashboardDao) must assert these. Bump 'version' on ANY change; each suite asserts the version it was written against, so a one-sided edit fails the other repo's build. Paired with dashboard-dismissal-vectors.json and dashboard-rows-vectors.json, which version independently.",
+  "decisions": {
+    "pinActive": "latest = max(readDate for books where readDate != null); active = pinnedAt != null && (latest == null || latest <= pinnedAt). Same shape as the dismissal predicate but INVERTED in effect: while active, the item is FORCED INTO its row (not hidden). Strict: a read STRICTLY after pinnedAt makes the item a native dashboard member, so the pin stops forcing (active=false); a read equal to pinnedAt does not. 'readDate' is the read-progress LAST-READ instant. Identical function for kind=SERIES and kind=READLIST.",
+    "pinnedSeriesOnDeckBook": "The On-Deck book a PINNED series contributes. Identical to OnDeck.onDeckBookId EXCEPT the 'series must have a completed book' gate is removed (that single dropped rule is the whole difference between a native On-Deck series and a pinned one): a never-opened series still yields its first unread book. inProgress(b) = !b.completed && b.page != null && b.page > 1. Rule: if any inProgress(b) -> null (genuinely in progress => Keep reading, not forced into On Deck); pending = books where !completed (unread OR page-1); if pending empty -> null (fully read => action not offered); else argmin(pending by (numberSort, id))."
+  },
+  "fields": {
+    "kind": "SERIES (forces the series into On Deck) or READLIST (forces the list into In-progress reading lists). Does not change the pinActive decision.",
+    "pinnedAt": "instant the user pinned the item, ISO-8601; null = never pinned",
+    "books[].readDate": "read-progress LAST-READ instant for that book (updated on open/read); null = never opened",
+    "expectedActive": "canonical answer for pinActive: is the pin currently forcing the item into its row?",
+    "books[].completed": "read-progress completion flag",
+    "books[].page": "last-read page (null = never opened / unread)",
+    "books[].numberSort": "Komga numberSort, the primary On-Deck order key within a series",
+    "expectedOnDeckBookId": "canonical answer for pinnedSeriesOnDeckBook: the forced On-Deck book id, or null if the series contributes none"
+  },
+  "pinActiveVectors": [
+    {
+      "name": "not_pinned",
+      "description": "No pin recorded. Never forced in.",
+      "kind": "SERIES",
+      "pinnedAt": null,
+      "books": [
+        { "id": "a1", "readDate": "2026-11-10T00:00:00Z" },
+        { "id": "a2", "readDate": null }
+      ],
+      "expectedActive": false
+    },
+    {
+      "name": "pinned_never_opened",
+      "description": "Pinned a series you have never opened (all readDate null). latest == null -> stays forced in.",
+      "kind": "SERIES",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "b1", "readDate": null },
+        { "id": "b2", "readDate": null }
+      ],
+      "expectedActive": true
+    },
+    {
+      "name": "pinned_only_older_reads",
+      "description": "Pinned; the only reads predate the pin. Stays forced in at the pinnedAt sort position.",
+      "kind": "SERIES",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "c1", "readDate": "2026-11-10T00:00:00Z" },
+        { "id": "c2", "readDate": null }
+      ],
+      "expectedActive": true
+    },
+    {
+      "name": "read_after_pin",
+      "description": "Pinned, then a book opened later. Read strictly after pinnedAt -> the series is now a native member, pin stops forcing.",
+      "kind": "SERIES",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "d1", "readDate": "2026-11-10T00:00:00Z" },
+        { "id": "d2", "readDate": "2026-11-21T00:00:00Z" }
+      ],
+      "expectedActive": false
+    },
+    {
+      "name": "read_strict_tie",
+      "description": "A read whose instant exactly equals pinnedAt. Strict comparison -> still forced in.",
+      "kind": "SERIES",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "e1", "readDate": "2026-11-20T00:00:00Z" }
+      ],
+      "expectedActive": true
+    },
+    {
+      "name": "multi_book_one_read_after",
+      "description": "Several books; one opened after the pin. Any one later read makes the series native (we take the max readDate).",
+      "kind": "SERIES",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "f1", "readDate": "2026-11-05T00:00:00Z" },
+        { "id": "f2", "readDate": null },
+        { "id": "f3", "readDate": "2026-11-25T00:00:00Z" }
+      ],
+      "expectedActive": false
+    },
+    {
+      "name": "readlist_pinned_quiet",
+      "description": "Reading list pinned; no book in the list opened since. Stays forced into In-progress reading lists.",
+      "kind": "READLIST",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "g1", "readDate": "2026-11-18T00:00:00Z" },
+        { "id": "g2", "readDate": null }
+      ],
+      "expectedActive": true
+    },
+    {
+      "name": "readlist_read_after_pin",
+      "description": "Reading list pinned, then a book in the list opened later. Same predicate as SERIES -> pin stops forcing.",
+      "kind": "READLIST",
+      "pinnedAt": "2026-11-20T00:00:00Z",
+      "books": [
+        { "id": "h1", "readDate": "2026-11-18T00:00:00Z" },
+        { "id": "h2", "readDate": "2026-11-22T00:00:00Z" }
+      ],
+      "expectedActive": false
+    }
+  ],
+  "pinnedSeriesBookVectors": [
+    {
+      "name": "never_opened_series",
+      "description": "A series with nothing read yet. Native On Deck would contribute null (no completed book); PINNED, it yields the first unread book. This is the defining difference.",
+      "books": [
+        { "id": "n3", "completed": false, "page": null, "numberSort": 3.0 },
+        { "id": "n1", "completed": false, "page": null, "numberSort": 1.0 },
+        { "id": "n2", "completed": false, "page": null, "numberSort": 2.0 }
+      ],
+      "expectedOnDeckBookId": "n1"
+    },
+    {
+      "name": "page1_counts_as_unread",
+      "description": "First book sits on page 1 (unread), rest never opened. First unread by numberSort is still the page-1 book.",
+      "books": [
+        { "id": "p1", "completed": false, "page": 1, "numberSort": 1.0 },
+        { "id": "p2", "completed": false, "page": null, "numberSort": 2.0 }
+      ],
+      "expectedOnDeckBookId": "p1"
+    },
+    {
+      "name": "in_progress_present",
+      "description": "A book is genuinely in progress (page > 1). The series is Keep reading, so a pin does not force it into On Deck -> null.",
+      "books": [
+        { "id": "q1", "completed": true, "page": 20, "numberSort": 1.0 },
+        { "id": "q2", "completed": false, "page": 5, "numberSort": 2.0 }
+      ],
+      "expectedOnDeckBookId": null
+    },
+    {
+      "name": "fully_read",
+      "description": "Every book completed. Nothing to surface; the pin action is not offered -> null.",
+      "books": [
+        { "id": "r1", "completed": true, "page": 20, "numberSort": 1.0 },
+        { "id": "r2", "completed": true, "page": 18, "numberSort": 2.0 }
+      ],
+      "expectedOnDeckBookId": null
+    },
+    {
+      "name": "partially_read_then_unread",
+      "description": "Some completed, some unread, none in progress. First not-completed by numberSort (same as native On Deck here).",
+      "books": [
+        { "id": "s1", "completed": true, "page": 22, "numberSort": 1.0 },
+        { "id": "s2", "completed": false, "page": null, "numberSort": 2.0 },
+        { "id": "s3", "completed": false, "page": null, "numberSort": 3.0 }
+      ],
+      "expectedOnDeckBookId": "s2"
+    },
+    {
+      "name": "numbersort_tie_breaks_on_id",
+      "description": "Two pending books share numberSort; the first by id wins. Listed winner-first so the app's pure (numberSort, id) sort and the fork's real (number_sort, book.id) sort — over books created in array order — agree.",
+      "books": [
+        { "id": "t1", "completed": false, "page": null, "numberSort": 1.0 },
+        { "id": "t2", "completed": false, "page": null, "numberSort": 1.0 }
+      ],
+      "expectedOnDeckBookId": "t1"
+    }
+  ]
+}
