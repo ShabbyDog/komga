@@ -15,6 +15,15 @@
 # then the nightly run (or --release-fork) tags, publishes and deploys exactly as before. So release
 # notes and GitHub releases are only ever produced when the ShabbyFork release branch changes.
 #
+# Keeping develop current: the nightly run rebases WORK onto each new upstream release, which leaves
+# WORK and develop on different upstream bases, so after a release+deploy the run also rebases
+# `develop` onto the new WORK tip and pushes it (rebase_develop). Without this develop silently
+# strands its fork commits on the superseded base -- `--develop` would then build (and downgrade
+# this server to) the old version, and develop could no longer fast-forward into WORK at release
+# time. A conflict there never touches the release that already shipped: the rebase is aborted,
+# develop is left exactly as it was, and a standalone issue (DEVELOP_ISSUE_TITLE, which a good run
+# never closes) asks for a hand rebase.
+#
 # Exit codes: 0 = nothing to do, or released and deployed
 #             1 = stopped safely before touching anything that matters
 #             2 = deploy failed and was rolled back
@@ -66,6 +75,7 @@ load_config() {
   HEALTH_TIMEOUT=600
   ISSUE_TITLE='Automated release pipeline failed'
   OVERLAP_ISSUE_TITLE='Upstream overlaps a fork feature'
+  DEVELOP_ISSUE_TITLE='develop needs rebasing onto the release branch'
   CLAUDE_ASSIST=1
   CLAUDE_BIN=claude
   CLAUDE_MODEL=claude-opus-5-5
@@ -187,6 +197,25 @@ notify_overlap() {
   else
     out=$(gh issue create --repo "$GH_REPO" --title "$OVERLAP_ISSUE_TITLE" --body "$body" 2>&1) ||
       log "notify: could not open an overlap issue ($out)"
+  fi
+}
+
+# A develop-rebase that could not be done automatically is, like an overlap, a judgement for a
+# human and not a release failure -- the release itself shipped fine. So it gets its own issue that
+# a good run never closes (notify_success only closes ISSUE_TITLE), rather than the release issue.
+notify_develop() {
+  local body="$1" num out
+  log "DEVELOP: $body"
+  if [ "$MODE" = "--dry-run" ]; then log "dry run: develop-rebase note only logged"; return 0; fi
+  command -v gh >/dev/null || return 0
+  num=$(gh issue list --repo "$GH_REPO" --state open --search "\"$DEVELOP_ISSUE_TITLE\" in:title" \
+    --json number --jq '.[0].number' 2>/dev/null)
+  if [ -n "${num:-}" ] && [ "$num" != "null" ]; then
+    out=$(gh issue comment "$num" --repo "$GH_REPO" --body "$body" 2>&1) ||
+      log "notify: could not comment on issue #$num: $out"
+  else
+    out=$(gh issue create --repo "$GH_REPO" --title "$DEVELOP_ISSUE_TITLE" --body "$body" 2>&1) ||
+      log "notify: could not open a develop-rebase issue ($out)"
   fi
 }
 
@@ -873,9 +902,22 @@ sync_develop() {
 }
 
 deploy_develop() {
-  local jar rc version
+  local jar rc version workref
   sync_develop
   version=$(grep '^version' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+
+  # Defence in depth against the drift the nightly run's rebase_develop prevents: if develop does
+  # not contain the release branch, it is sitting on an older upstream base, so this would build --
+  # and downgrade this server to -- a version behind production. Best-effort, using whatever WORK
+  # ref is already here (no fetch); only a warning, since building old develop may be intended.
+  workref=""
+  for workref in "refs/remotes/origin/$WORK" "refs/heads/$WORK"; do
+    git rev-parse --verify --quiet "$workref" >/dev/null && break || workref=""
+  done
+  if [ -n "$workref" ] && ! git merge-base --is-ancestor "$workref" "$DEVELOP"; then
+    log "WARNING: $DEVELOP does not contain $workref, so it is likely on an older upstream base than the release branch -- this may build/deploy a version behind production. To update: git checkout $DEVELOP && git rebase origin/$WORK (then push --force-with-lease origin $DEVELOP)."
+  fi
+
   log "Building and testing $DEVELOP (upstream base $version) -- no release will be made."
 
   if ! build_and_test; then
@@ -892,6 +934,75 @@ deploy_develop() {
     *) log "ERROR: the deploy step failed before swapping anything; the server should be untouched. Check: systemctl status $KOMGA_SERVICE" ;;
   esac
   return "$rc"
+}
+
+# ---------------------------------------------------------------- keep develop on the new base
+
+# After a nightly pass has released and deployed, WORK sits on a newer upstream base than develop.
+# Replay develop's own commits onto the new WORK tip so develop follows -- otherwise it strands
+# them on the superseded base (see the "Keeping develop current" note at the top). Called only on
+# the clean success path, so WORK here is the freshly built, pushed release tip.
+#
+# origin is the source of truth for develop (it is worked on elsewhere and pushed), so the rebase
+# runs from origin/develop; a stale local develop behind origin is just replaced. A local develop
+# that holds commits origin lacks is never touched -- that is unpushed work, left for a human. A
+# conflict, a diverged local branch, or a failed push all abort cleanly and open DEVELOP_ISSUE_TITLE
+# without disturbing the release that already shipped. Returns 0 when develop is current (whether it
+# needed a rebase or not), non-zero when a human must step in (already notified).
+rebase_develop() {
+  local devref backup
+  [ "$MODE" = "--dry-run" ] && { log "dry run: not rebasing $DEVELOP"; return 0; }
+  git rev-parse --verify --quiet "refs/heads/$WORK" >/dev/null || return 0
+
+  git fetch --quiet origin "+refs/heads/$DEVELOP:refs/remotes/origin/$DEVELOP" 2>/dev/null || true
+
+  if git rev-parse --verify --quiet "refs/remotes/origin/$DEVELOP" >/dev/null; then
+    devref="refs/remotes/origin/$DEVELOP"
+    # Protect unpushed local develop work: if a local develop exists and is not fully contained in
+    # origin/develop, it has commits that live nowhere else -- do not rebase over them.
+    if git rev-parse --verify --quiet "refs/heads/$DEVELOP" >/dev/null &&
+       ! git merge-base --is-ancestor "$DEVELOP" "refs/remotes/origin/$DEVELOP"; then
+      notify_develop "Local \`$DEVELOP\` on $(hostname) has commits that \`origin/$DEVELOP\` does not, so the pipeline did not rebase it onto the new \`$WORK\` base automatically (it never discards local commits). The release shipped fine. Reconcile \`$DEVELOP\` with origin by hand, then: git checkout $DEVELOP && git rebase origin/$WORK && git push --force-with-lease origin $DEVELOP."
+      return 1
+    fi
+  elif git rev-parse --verify --quiet "refs/heads/$DEVELOP" >/dev/null; then
+    devref="refs/heads/$DEVELOP"
+  else
+    log "No '$DEVELOP' branch here or on origin; nothing to keep current."
+    return 0
+  fi
+
+  # Already contains the new WORK tip (e.g. just merged, or no fork commits of its own): current.
+  if git merge-base --is-ancestor "$WORK" "$devref"; then
+    log "$DEVELOP already contains $WORK; no rebase needed."
+    return 0
+  fi
+
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    notify_develop "Wanted to rebase \`$DEVELOP\` onto the new \`$WORK\` base, but the checkout on $(hostname) has uncommitted changes, so it was left alone. The release shipped fine. Rebase by hand: git checkout $DEVELOP && git rebase origin/$WORK && git push --force-with-lease origin $DEVELOP."
+    return 1
+  fi
+
+  log "Rebasing $DEVELOP onto $WORK to follow the new upstream base ..."
+  backup="backup/$DEVELOP-$(date +%Y%m%d-%H%M%S)-before-rebase"
+  git branch -f "$backup" "$devref" || true
+  git checkout --quiet -B "$DEVELOP" "$devref" || { log "could not check out $DEVELOP"; return 1; }
+
+  if GIT_EDITOR=true git rebase "$WORK" >/dev/null 2>&1; then
+    if git push --force-with-lease origin "$DEVELOP"; then
+      log "Rebased $DEVELOP onto $WORK and pushed it (previous state on $backup)."
+      git checkout --quiet "$WORK" 2>/dev/null || true
+      return 0
+    fi
+    notify_develop "Rebased \`$DEVELOP\` onto the new \`$WORK\` base, but pushing it to origin failed -- \`origin/$DEVELOP\` likely moved meanwhile. The rebased branch is local on $(hostname) (previous state on \`$backup\`); push it by hand. The release shipped fine."
+    git checkout --quiet "$WORK" 2>/dev/null || true
+    return 1
+  fi
+
+  git rebase --abort 2>/dev/null
+  git checkout --quiet "$WORK" 2>/dev/null || true
+  notify_develop "\`$DEVELOP\` could not be rebased onto the new \`$WORK\` base automatically (conflicts), so it still sits on the old upstream base. The release shipped fine, but until \`$DEVELOP\` is rebased, \`--develop\` will build the superseded version and \`$DEVELOP\` cannot fast-forward into \`$WORK\`. Resolve on $(hostname): git checkout $DEVELOP && git rebase origin/$WORK (fix conflicts, git rebase --continue), then git push --force-with-lease origin $DEVELOP."
+  return 1
 }
 
 # ---------------------------------------------------------------- main
@@ -1006,7 +1117,12 @@ main() {
         notify_failure "Production was upgraded to the newest build this run did release, $(basename "$jar_out" .jar | sed 's/^komga-//'). Health check passed. The failure above still needs resolving."
         exit "$fail_rc"
       fi
-      notify_success "Released $released and upgraded production to the newest of them. Health check passed."
+      # WORK has moved to a new base, so bring develop along (own issue on failure; release stands).
+      if rebase_develop; then
+        notify_success "Released $released and upgraded production to the newest of them, and rebased \`$DEVELOP\` onto it. Health check passed."
+      else
+        notify_success "Released $released and upgraded production to the newest of them. Health check passed. NOTE: \`$DEVELOP\` could not be advanced automatically -- see the open \"$DEVELOP_ISSUE_TITLE\" issue."
+      fi
       exit 0
       ;;
     2) notify_failure "Released $released, but production did not come up healthy and was rolled back to the previous jar **and database**. The releases themselves are fine; the server is back on the old build."; exit 2 ;;
