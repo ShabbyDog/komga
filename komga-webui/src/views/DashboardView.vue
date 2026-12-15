@@ -151,6 +151,7 @@ import {
   BOOK_CHANGED,
   BOOK_DELETED,
   DASHBOARD_DISMISSAL_CHANGED,
+  DASHBOARD_PIN_CHANGED,
   READPROGRESS_CHANGED,
   READPROGRESS_DELETED,
   READPROGRESS_SERIES_CHANGED,
@@ -257,6 +258,7 @@ export default Vue.extend({
     this.$eventHub.$on(READPROGRESS_SERIES_CHANGED, this.readProgressSeriesChanged)
     this.$eventHub.$on(READPROGRESS_SERIES_DELETED, this.readProgressSeriesChanged)
     this.$eventHub.$on(DASHBOARD_DISMISSAL_CHANGED, this.dismissalChanged)
+    this.$eventHub.$on(DASHBOARD_PIN_CHANGED, this.dismissalChanged)
   },
   beforeDestroy() {
     this.$eventHub.$off(SERIES_ADDED, this.seriesChanged)
@@ -270,6 +272,7 @@ export default Vue.extend({
     this.$eventHub.$off(READPROGRESS_SERIES_CHANGED, this.readProgressSeriesChanged)
     this.$eventHub.$off(READPROGRESS_SERIES_DELETED, this.readProgressSeriesChanged)
     this.$eventHub.$off(DASHBOARD_DISMISSAL_CHANGED, this.dismissalChanged)
+    this.$eventHub.$off(DASHBOARD_PIN_CHANGED, this.dismissalChanged)
   },
   async mounted() {
     if (this.individualLibrary) this.$store.commit('setLibraryRoute', {

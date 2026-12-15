@@ -10,6 +10,7 @@ export enum ForkCapability {
   READ_CONTEXT = 'read-context',
   DASHBOARD_ROWS = 'dashboard-rows',
   DASHBOARD_DISMISSAL = 'dashboard-dismissal',
+  DASHBOARD_PIN = 'dashboard-pin',
 }
 
 export type DashboardDismissalKind = 'SERIES' | 'READLIST'
@@ -98,6 +99,18 @@ export default class ShabbyforkService {
   /** Restore a hidden series or reading list. */
   async restore(kind: DashboardDismissalKind, targetId: string) {
     await this.http.post(`${API_FORK}/dashboard/restore`, {kind, targetId})
+  }
+
+  /** Add a series (SERIES) or reading list (READLIST) to the activity rows — the inverse of
+   *  {@link dismiss}. Forces it into On Deck / In-progress reading lists at the first slot (re-adding
+   *  an item already there just moves it to the front). Clears any dismissal of the same item. */
+  async pin(kind: DashboardDismissalKind, targetId: string) {
+    await this.http.post(`${API_FORK}/dashboard/pin`, {kind, targetId})
+  }
+
+  /** Remove a manual pin, letting the item fall back to its native dashboard standing. */
+  async unpin(kind: DashboardDismissalKind, targetId: string) {
+    await this.http.post(`${API_FORK}/dashboard/unpin`, {kind, targetId})
   }
 
   private async getPage<T>(path: string, what: string, libraryIds?: string[], pageRequest?: PageRequest): Promise<Page<T>> {

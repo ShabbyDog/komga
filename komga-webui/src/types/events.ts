@@ -43,6 +43,9 @@ export const SESSION_EXPIRED = 'session-expired'
 // ShabbyFork: a dashboard activity item was hidden or restored; the dashboard reloads its rows.
 export const DASHBOARD_DISMISSAL_CHANGED = 'dashboard-dismissal-changed'
 
+// ShabbyFork: a series/reading list was manually added to the dashboard (pinned); rows reload.
+export const DASHBOARD_PIN_CHANGED = 'dashboard-pin-changed'
+
 export const ERROR = 'error'
 export const NOTIFICATION = 'notification'
 

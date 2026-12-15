@@ -19,6 +19,9 @@
         <v-list-item @click="addToReadList" v-if="isAdmin">
           <v-list-item-title>{{ $t('menu.add_to_readlist') }}</v-list-item-title>
         </v-list-item>
+        <v-list-item @click="addToDashboard" v-if="canPin">
+          <v-list-item-title>{{ $t('menu.add_to_dashboard') }}</v-list-item-title>
+        </v-list-item>
         <v-list-item @click="markRead" v-if="!isRead">
           <v-list-item-title>{{ $t('menu.mark_read') }}</v-list-item-title>
         </v-list-item>
@@ -36,13 +39,20 @@
 import Vue from 'vue'
 import {SeriesDto} from '@/types/komga-series'
 import {BookSearch, SearchConditionSeriesId, SearchOperatorIs} from '@/types/komga-search'
+import {ForkCapability} from '@/services/shabbyfork.service'
+import {DASHBOARD_PIN_CHANGED} from '@/types/events'
 
 export default Vue.extend({
   name: 'SeriesActionsMenu',
   data: () => {
     return {
       menuState: false,
+      // ShabbyFork: whether the server supports "Add to dashboard" (resolved once; cached service-side).
+      dashboardPin: false,
     }
+  },
+  async created() {
+    this.dashboardPin = await this.$shabbyfork.hasCapability(ForkCapability.DASHBOARD_PIN)
   },
   props: {
     series: {
@@ -69,6 +79,11 @@ export default Vue.extend({
     isUnread(): boolean {
       return this.series.booksUnreadCount === this.series.booksCount
     },
+    // Offered only when the fork supports it and the series has something unread to surface
+    // (a fully-read series has no On-Deck book to force in — dashboard-rows-spec.md "Row pinning").
+    canPin(): boolean {
+      return this.dashboardPin && this.series.booksUnreadCount > 0
+    },
   },
   methods: {
     analyze() {
@@ -94,6 +109,10 @@ export default Vue.extend({
     },
     promptDeleteSeries() {
       this.$store.dispatch('dialogDeleteSeries', this.series)
+    },
+    async addToDashboard() {
+      await this.$shabbyfork.pin('SERIES', this.series.id)
+      this.$eventHub.$emit(DASHBOARD_PIN_CHANGED)
     },
   },
 })

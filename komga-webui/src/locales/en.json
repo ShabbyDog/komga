@@ -905,6 +905,7 @@
   },
   "menu": {
     "add_to_collection": "Add to collection",
+    "add_to_dashboard": "Add to dashboard",
     "add_to_readlist": "Add to read list",
     "analyze": "Analyze",
     "bulk_edit_metadata": "Bulk edit metadata",
