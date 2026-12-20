@@ -398,7 +398,7 @@ export default Vue.extend({
             loader: this.loaderOnDeckBooks,
             type: SectionType.BOOK,
             value: section,
-            itemContext: [ItemContext.SHOW_SERIES, ...this.dashboardHideContext],
+            itemContext: [ItemContext.SHOW_SERIES, ItemContext.PAGE_ONE_UNREAD, ...this.dashboardHideContext],
           }
         case RecommendedViewSection.RECENTLY_RELEASED_BOOKS:
           return {
@@ -438,7 +438,7 @@ export default Vue.extend({
             loader: this.loaderNewOnDeckBooks,
             type: SectionType.BOOK,
             value: section,
-            itemContext: [ItemContext.SHOW_SERIES, ...this.dashboardHideContext],
+            itemContext: [ItemContext.SHOW_SERIES, ItemContext.PAGE_ONE_UNREAD, ...this.dashboardHideContext],
           }
         case RecommendedViewSection.READLISTS_IN_PROGRESS:
           return {

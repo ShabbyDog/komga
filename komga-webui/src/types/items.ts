@@ -21,6 +21,9 @@ export enum ItemContext {
   READ_DATE = 'READ_DATE',
   // ShabbyFork: the card sits in a dashboard activity row that can be hidden (series / reading list).
   DASHBOARD_HIDE = 'DASHBOARD_HIDE',
+  // ShabbyFork: the card sits in a dashboard On-Deck row, where a book read only to page 1 counts as
+  // unread (dashboard-rows-spec.md "Page 1 is unread"): show it as unread, not "1 page read".
+  PAGE_ONE_UNREAD = 'PAGE_ONE_UNREAD',
 }
 
 export interface ItemTitle {

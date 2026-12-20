@@ -314,11 +314,22 @@ export default Vue.extend({
     body(): string {
       return this.computedItem.body(this.itemContext)
     },
+    // ShabbyFork: in a dashboard On-Deck row, a book read only to page 1 counts as unread
+    // (dashboard-rows-spec.md "Page 1 is unread"), so the card drops the "1 page read" progress bar
+    // and shows the plain unread marker instead — matching how On Deck already treats it.
+    page1AsUnread(): boolean {
+      if (!this.itemContext.includes(ItemContext.PAGE_ONE_UNREAD)) return false
+      if (this.computedItem.type() !== ItemTypes.BOOK) return false
+      const rp = (this.item as BookDto).readProgress
+      return rp?.completed === false && rp?.page === 1
+    },
     isInProgress(): boolean {
+      if (this.page1AsUnread) return false
       if (this.computedItem.type() === ItemTypes.BOOK) return getReadProgress(this.item as BookDto) === ReadStatus.IN_PROGRESS
       return false
     },
     isUnread(): boolean {
+      if (this.page1AsUnread) return true
       if (this.computedItem.type() === ItemTypes.BOOK) return getReadProgress(this.item as BookDto) === ReadStatus.UNREAD
       if (this.computedItem.type() === ItemTypes.SERIES && (this.item as SeriesDto).oneshot) return (this.item as SeriesDto).booksUnreadCount + (this.item as SeriesDto).booksInProgressCount > 0
       return false
