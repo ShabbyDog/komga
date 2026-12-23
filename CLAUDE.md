@@ -313,6 +313,7 @@ is reproduced client-side so it works against stock Komga too (the app detects t
 **additive and degrade gracefully** — stock simply doesn't serve it and the app derives the
 result from the public API. A change to shared feature semantics is a two-repo change, specced
 and vector-tested on both sides (see `../komga-reader/CLAUDE.md` "Fork-first / stock-parity").
+When reviewing a change that may span both repos, follow `../komga-reader/cross-repo-review.md`.
 
 ### Upstream's GitHub Actions are disabled
 
